@@ -818,7 +818,7 @@ function loadGoogle(from, days) {
   var g = cfg.googleCalendar || {}, names = g.calendars || [], colors = g.colors || {};
   var u = gcalUrl + (gcalUrl.indexOf('?') < 0 ? '?' : '&') + 'days=' + days +
           (names.length ? '&calendars=' + encodeURIComponent(names.join('|')) : '') + '&_=' + Date.now();
-  return fetchWithTimeout(u, 30000).then(function (r) { return r.json(); }).then(function (j) {
+  return fetchWithTimeout(u, 60000).then(function (r) { return r.json(); }).then(function (j) {
     if (j.error) throw new Error(j.error);
     gcalStatus = 'Connected: ' + j.calendars.map(function (c) { return c.name; }).join(', ');
     return j.events.map(function (e) {
