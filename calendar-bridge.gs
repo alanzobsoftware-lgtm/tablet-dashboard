@@ -44,9 +44,43 @@ function doGet(e) {
   }
 }
 
-/* ---------- Calendar ---------- */
+/* ---------- Calendar ----------
+ * Reading events through CalendarApp is slow (15-25 seconds for ten calendars), which can run past the
+ * tablet's 30-second limit. So a timer re-reads the calendars every 10 minutes and saves the result, and
+ * the tablet gets that saved copy right away.
+ * One-time setup: choose setupCalendarCache in the toolbar and click Run.
+ */
+const CAL_DAYS = 14;   // how many days the tablet asks for (calendarDays in config.json)
+
 function calendar(p) {
-  const days = Math.max(1, Math.min(31, Number(p.days) || 7));
+  const key = calKey(p), hit = CacheService.getScriptCache().get(key);
+  if (hit) return JSON.parse(hit);
+  const out = readCalendars(p);
+  saveCal(key, out);
+  return out;
+}
+
+function calDays(p) { return Math.max(1, Math.min(31, Number(p.days) || 7)); }
+function calKey(p) { return 'cal:' + calDays(p) + ':' + (p.all ? '*' : String(p.calendars || '')); }
+function saveCal(key, out) {
+  const s = JSON.stringify(out);
+  if (s.length < 95000) CacheService.getScriptCache().put(key, s, 1800);   // kept 30 minutes at most
+}
+
+// Runs every 10 minutes once setupCalendarCache has been run.
+function warmCalendar() {
+  const p = { days: CAL_DAYS };
+  saveCal(calKey(p), readCalendars(p));
+}
+function setupCalendarCache() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'warmCalendar').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('warmCalendar').timeBased().everyMinutes(10).create();
+  warmCalendar();
+  Logger.log('Calendar cache is on: refreshed every 10 minutes.');
+}
+
+function readCalendars(p) {
+  const days = calDays(p);
   const from = new Date(); from.setHours(0, 0, 0, 0);
   const to = new Date(from.getTime()); to.setDate(to.getDate() + days);
   const only = String(p.calendars || '').split('|').map(s => s.trim()).filter(String);
@@ -63,14 +97,15 @@ function calendar(p) {
     out.calendars.push({ name: name, color: color });
     cal.getEvents(from, to).forEach(ev => {
       try { if (ev.getMyStatus() === CalendarApp.GuestStatus.NO) return; } catch (err) {}
+      const allDay = ev.isAllDayEvent();
       out.events.push({
         cal: name,
         color: color,
         title: ev.getTitle(),
         location: ev.getLocation(),
-        allDay: ev.isAllDayEvent(),
-        start: (ev.isAllDayEvent() ? ev.getAllDayStartDate() : ev.getStartTime()).toISOString(),
-        end: (ev.isAllDayEvent() ? ev.getAllDayEndDate() : ev.getEndTime()).toISOString()
+        allDay: allDay,
+        start: (allDay ? ev.getAllDayStartDate() : ev.getStartTime()).toISOString(),
+        end: (allDay ? ev.getAllDayEndDate() : ev.getEndTime()).toISOString()
       });
     });
   });
