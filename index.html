@@ -240,6 +240,28 @@
   .gm-box .ld { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 16px; }
   .gm-box .ld span { color: var(--text2); }
   .gm-box .ld b { font-weight: 500; text-align: right; }
+  /* Game sheet with the last game and the next game side by side */
+  #game .sheet.two { max-width: 1180px; }
+  .gm-cols.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; }
+  .gm-cols.two > .gm-col + .gm-col { border-left: 1px solid var(--line); padding-left: 28px; }
+  .gm-h { font-size: 13px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
+  .gm-cols.two .gm-top { gap: 16px; }
+  .gm-cols.two .gm-team { min-width: 0; flex: 1 1 0; }
+  .gm-cols.two .gm-score { flex: none; white-space: nowrap; }
+  .gm-cols.two .gm-team img { width: 60px; height: 60px; }
+  .gm-cols.two .gm-score { font-size: 50px; }
+  .gm-cols.two .gm-grid { grid-template-columns: minmax(0, 1fr); }
+  .gm-cols.two .story p { font-size: 18px; }
+  .gm-wc, .gm-story { margin-bottom: 14px; }
+  .gm-odds { display: flex; align-items: center; gap: 12px; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .gm-odds b { font-weight: 500; white-space: nowrap; }
+  .gm-odds .bar { flex: 1; height: 10px; border-radius: 5px; overflow: hidden; display: flex; gap: 2px; }
+  .gm-odds .bar i { display: block; height: 100%; }
+  .gm-form { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 16px; }
+  .gm-form span { color: var(--text2); min-width: 56px; }
+  .gm-form b { width: 26px; height: 26px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; background: rgba(255,255,255,.07); }
+  .gm-form b.w { color: var(--up); }
+  .gm-form b.l { color: var(--down); }
   .chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 16px; }
   .chip { display: inline-flex; align-items: center; gap: 10px; background: rgba(255,255,255,.1); border-radius: 999px; padding: 8px 8px 8px 16px; font-size: 18px; font-weight: 500; }
   .chip button { width: 30px; height: 30px; border-radius: 50%; border: 0; background: rgba(255,255,255,.15); color: var(--text); font-size: 14px; }
@@ -1254,37 +1276,91 @@ function loadGames() {
   });
 }
 
-/* ---------- Game details: recap, score by period, top performers, team stats (ESPN) ---------- */
-var scoreState = [], gamesFast = null, gamesSeq = 0;
+/* ---------- Game details: the last game (recap, score by period, top performers, team stats) and the
+   next game (preview, win chance, recent form, season leaders, injuries) side by side (ESPN) ---------- */
+var scoreState = [], gamesFast = null, gamesSeq = 0, gmSeq = 0;
 function openGame(idx) {
   var r = scoreState[idx];
   if (!r || !r.games) return;
   var gs = r.games;
-  var g = gs.filter(function (x) { return x.state === 'in'; })[0] || gs.filter(function (x) { return x.state === 'post'; }).pop() || gs.filter(function (x) { return x.state === 'pre'; })[0];
+  var last = gs.filter(function (x) { return x.state === 'in'; })[0] || gs.filter(function (x) { return x.state === 'post'; }).pop();
   var next = gs.filter(function (x) { return x.state === 'pre'; })[0];
-  if (!g) return;
+  if (!last && !next) return;
+  var two = !!(last && next), sheet = $('game').querySelector('.sheet'), seq = ++gmSeq;
   $('gm-body').innerHTML = '<div class="loading">Loading game details…</div>';
+  sheet.classList.toggle('two', two);
   $('game').hidden = false;
-  $('game').querySelector('.sheet').scrollTop = 0;
+  sheet.scrollTop = 0;
   var lg = r.t.league || (cfg.games || {}).league || 'basketball/mens-college-basketball';
-  fetchWithTimeout('https://site.api.espn.com/apis/site/v2/sports/' + lg + '/summary?event=' + g.id, 15000)
-    .then(function (x) { return x.json(); })
-    .then(function (s) { $('gm-body').innerHTML = gameHtml(s, next && next !== g ? next : null); })
-    .catch(function () { $('gm-body').innerHTML = '<div class="empty">Couldn’t load game details right now.</div>'; });
+  function summary(g) {
+    if (!g) return Promise.resolve(null);
+    return fetchWithTimeout('https://site.api.espn.com/apis/site/v2/sports/' + lg + '/summary?event=' + g.id, 15000)
+      .then(function (x) { return x.json(); }).catch(function () { return null; });
+  }
+  function col(title, s, g) {
+    var body = '';
+    try { body = s ? gameHtml(s, g) : ''; } catch (e) { body = ''; }
+    if (!body) body = '<div class="gm-status">' + esc(shortDay(g.start) + ' ' + fmtTime(g.start) + ' · ' + g.vs + (g.tv ? ' · ' + g.tv : '')) + '</div>' +
+      '<div class="empty">Couldn’t load the details right now.</div>';
+    return '<div class="gm-col"><div class="gm-h">' + title + '</div>' + body + '</div>';
+  }
+  Promise.all([summary(last), summary(next)]).then(function (res) {
+    if (seq !== gmSeq) return;   // a different team was opened in the meantime
+    var cols = [];
+    if (last) cols.push(col(last.state === 'in' ? 'Live now' : 'Last game', res[0], last));
+    if (next) cols.push(col('Next game', res[1], next));
+    $('gm-body').innerHTML = '<div class="gm-cols' + (two ? ' two' : '') + '">' + cols.join('') + '</div>';
+  });
 }
-function gameHtml(s, next) {
+// A team's color that still shows up on the dark sheet (falls back to its alternate color, then a default)
+function teamColor(c, d) {
+  var pick = [c.team.color, c.team.alternateColor].filter(function (x) { return /^[0-9a-f]{6}$/i.test(x || ''); });
+  for (var i = 0; i < pick.length; i++) {
+    var n = parseInt(pick[i], 16), L = (0.299 * (n >> 16) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255;
+    if (L > 0.22) return '#' + pick[i];
+  }
+  return d;
+}
+function gameHtml(s, g) {
   var comp = s.header.competitions[0], st = comp.status.type, pre = st.state === 'pre', h = '';
   var teams = comp.competitors.slice().sort(function (a, b) { return (a.homeAway === 'away' ? 0 : 1) - (b.homeAway === 'away' ? 0 : 1); });
   function side(c) {
     var lg = c.team.logos && c.team.logos[0] ? c.team.logos[0].href : c.team.logo;
     var rec = c.record && c.record[0] ? (c.record[0].summary || c.record[0].displayValue) : '';
     return '<div class="gm-team">' + (lg ? '<img alt="" src="' + esc(logo(lg, 152)) + '">' : '') +
-      '<div class="n">' + esc(c.team.shortDisplayName || c.team.displayName) + '</div>' + (rec ? '<div class="rec">' + esc(rec) + '</div>' : '') + '</div>';
+      '<div class="n">' + esc(c.team.shortDisplayName || c.team.nickname || c.team.displayName) + '</div>' + (rec ? '<div class="rec">' + esc(rec) + '</div>' : '') + '</div>';
   }
   h += '<div class="gm-top">' + side(teams[0]) + '<div class="gm-score">' + (pre ? 'vs' : esc(teams[0].score) + '–' + esc(teams[1].score)) + '</div>' + side(teams[1]) + '</div>';
   var when = new Date(comp.date), venue = s.gameInfo && s.gameInfo.venue ? s.gameInfo.venue.fullName : '';
-  h += '<div class="gm-status">' + esc(pre ? shortDay(when) + ' ' + fmtTime(when) : (st.detail || st.shortDetail || '')) + (venue ? ' · ' + esc(venue) : '') + '</div>';
-  var boxes = '';
+  var bc = ((s.broadcasts || [])[0] || {}).media, tv = (bc && bc.shortName) || (g && g.tv) || '';
+  var line = pre ? [shortDay(when) + ' ' + fmtTime(when), tv, venue]
+                 : [st.detail || st.shortDetail || '', st.state === 'post' ? shortDay(when) : '', venue];
+  h += '<div class="gm-status">' + esc(line.filter(Boolean).join(' · ')) + '</div>';
+  var boxes = '', wc = '', story = '';
+  if (pre) {
+    // ESPN's matchup predictor
+    var pr = s.predictor, away = teams[0], home = teams[1];
+    if (pr && pr.homeTeam && pr.awayTeam) {
+      var hp = parseFloat(pr.homeTeam.gameProjection), ap = parseFloat(pr.awayTeam.gameProjection);
+      if (hp > 0 && ap > 0) {
+        ap = Math.round(ap / (ap + hp) * 100); hp = 100 - ap;
+        wc = '<div class="gm-box gm-wc"><h4>Win chance · ESPN</h4><div class="gm-odds"><b>' + esc(away.team.abbreviation) + ' ' + ap + '%</b>' +
+          '<div class="bar"><i style="width:' + ap + '%;background:' + teamColor(away, '#8ab4f8') + '"></i><i style="width:' + hp + '%;background:' + teamColor(home, '#5fd68a') + '"></i></div>' +
+          '<b>' + hp + '% ' + esc(home.team.abbreviation) + '</b></div></div>';
+      }
+    }
+    // Recent form, oldest to newest
+    var fm = '';
+    teams.forEach(function (c) {
+      var t = (s.lastFiveGames || []).filter(function (x) { return x.team && String(x.team.id) === String(c.team.id); })[0];
+      if (!t || !(t.events || []).length) return;
+      fm += '<div class="gm-form"><span>' + esc(c.team.abbreviation) + '</span>' + t.events.slice().sort(function (x, y) { return new Date(x.gameDate) - new Date(y.gameDate); }).map(function (e) {
+        var res = e.gameResult || '';
+        return '<b class="' + (res === 'W' ? 'w' : res === 'L' ? 'l' : '') + '">' + esc(res || '–') + '</b>';
+      }).join('') + '</div>';
+    });
+    if (fm) boxes += '<div class="gm-box"><h4>Last 5 games</h4>' + fm + '</div>';
+  }
   if (!pre && teams[0].linescores && teams[0].linescores.length) {
     var ls = '<table>';
     teams.forEach(function (c) { ls += '<tr><td>' + esc(c.team.abbreviation) + '</td><td>' + (c.linescores || []).map(function (l) { return esc(l.displayValue); }).join(' · ') + '</td><td><b>' + esc(c.score) + '</b></td></tr>'; });
@@ -1310,15 +1386,26 @@ function gameHtml(s, next) {
     }).join('');
     if (rows) boxes += '<div class="gm-box"><h4>Team stats</h4><table><tr><td></td><td><b>' + esc(teams[0].team.abbreviation) + '</b></td><td><b>' + esc(teams[1].team.abbreviation) + '</b></td></tr>' + rows + '</table></div>';
   }
-  if (boxes) h += '<div class="gm-grid">' + boxes + '</div>';
-  var a = s.article;
-  if (a && (a.story || a.description)) {
-    var paras = toParas(a.story || '');
-    if (!paras.length && a.description) paras = [a.description];
-    h += '<div class="gm-box"><h4>' + (pre ? 'Preview' : 'Recap') + '</h4><div class="story">' + (a.headline ? '<p><b>' + esc(a.headline) + '</b></p>' : '') +
+  if (pre) {
+    var inj = '';
+    (s.injuries || []).forEach(function (t) {
+      (t.injuries || []).slice(0, 4).forEach(function (i) {
+        var p = i.athlete || {}, pos = p.position && p.position.abbreviation;
+        inj += '<div class="ld"><span>' + esc((t.team && t.team.abbreviation ? t.team.abbreviation + ' · ' : '') + (p.shortName || p.displayName || '') + (pos ? ' (' + pos + ')' : '')) + '</span><b>' + esc(i.status || '') + '</b></div>';
+      });
+    });
+    if (inj) boxes += '<div class="gm-box"><h4>Injuries</h4>' + inj + '</div>';
+  }
+  var art = s.article;
+  if (art && (art.story || art.description)) {
+    var paras = toParas(art.story || '');
+    if (!paras.length && art.description) paras = [art.description];
+    story = '<div class="gm-box gm-story"><h4>' + (pre ? 'Preview' : 'Recap') + '</h4><div class="story">' + (art.headline ? '<p><b>' + esc(art.headline) + '</b></p>' : '') +
       paras.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('') + '</div></div>';
   }
-  if (next) h += '<div class="gm-status">Next: ' + esc(shortDay(next.start) + ' ' + fmtTime(next.start) + ' ' + next.vs + (next.tv ? ' · ' + next.tv : '')) + '</div>';
+  // The story (recap or preview) comes first, right under the matchup; the numbers follow
+  h += wc + story;
+  if (boxes) h += '<div class="gm-grid">' + boxes + '</div>';
   return h;
 }
 $('gm-close').onclick = function () { $('game').hidden = true; };
