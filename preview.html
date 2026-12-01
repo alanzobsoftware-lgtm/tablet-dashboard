@@ -65,6 +65,7 @@
   #wx-days::-webkit-scrollbar { display: none; }
   .wx-day { flex: 0 0 calc((100% - 30px) / 4); scroll-snap-align: start; text-align: center; padding: 8px 4px 10px; border-radius: 20px; background: var(--glass); box-shadow: var(--edge), 0 6px 16px rgba(0,0,0,.22); }
   .wx-day b { display: block; font-size: 15px; font-weight: 500; color: var(--text2); }
+  .wx-day b em { font-style: normal; font-weight: 300; color: var(--text3); }   /* day of the month */
   .wx-day img { width: 44px; height: 44px; display: block; margin: 0 auto; }
   .wx-day span { display: block; font-size: 17px; }
   .wx-day small { color: var(--text3); font-size: 15px; }
@@ -772,7 +773,7 @@ function renderWeather(j) {
     h += '<div id="wx-days">';
     for (var i = 0; i < d.time.length && i < 8; i++) {
       var dt = new Date(d.time[i] + 'T12:00:00'), p = d.precipitation_probability_max ? d.precipitation_probability_max[i] : 0;
-      h += '<div class="wx-day"><b>' + (i === 0 ? 'Today' : dt.toLocaleDateString([], { weekday: 'short' })) + '</b>' + wxIcon(d.weather_code[i], true) +
+      h += '<div class="wx-day"><b>' + (i === 0 ? 'Today' : dt.toLocaleDateString([], { weekday: 'short' })) + ' <em>' + dt.getDate() + '</em></b>' + wxIcon(d.weather_code[i], true) +
            '<span>' + Math.round(d.temperature_2m_max[i]) + '° <small>' + Math.round(d.temperature_2m_min[i]) + '°</small></span>' +
            (p >= 30 ? '<div class="p">' + p + '%</div>' : '') + '</div>';
     }
