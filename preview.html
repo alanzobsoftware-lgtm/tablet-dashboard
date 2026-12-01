@@ -756,24 +756,31 @@ function loadWeather() {
     .then(function (j) { LS.set('dash.cache.wx', j); renderWeather(j); markOk('weather'); })
     .catch(function () { var c = LS.get('dash.cache.wx', null); if (c) renderWeather(c); });
 }
-function sunLine(d) {   // today's sunrise and sunset, under "Feels"
-  if (!d || !d.sunrise || !d.sunset || !d.sunrise[0]) return '';
+function sunLine(d, k) {   // today's sunrise and sunset, under "Feels"
+  k = k || 0;
+  if (!d || !d.sunrise || !d.sunset || !d.sunrise[k]) return '';
   var ic = cfg.weatherIcons || 'https://cdn.jsdelivr.net/gh/basmilius/weather-icons@dev/production/fill/svg-static/';
-  return '<div class="sun"><img src="' + ic + 'sunrise.svg" alt="">' + fmtTime(new Date(d.sunrise[0])) +
-         '<img class="set" src="' + ic + 'sunset.svg" alt="">' + fmtTime(new Date(d.sunset[0])) + '</div>';
+  return '<div class="sun"><img src="' + ic + 'sunrise.svg" alt="">' + fmtTime(new Date(d.sunrise[k])) +
+         '<img class="set" src="' + ic + 'sunset.svg" alt="">' + fmtTime(new Date(d.sunset[k])) + '</div>';
 }
 function renderWeather(j) {
   if (!j || !j.current) return;
-  var c = j.current, d = j.daily;
+  var c = j.current, d = j.daily, t0 = 0, now = new Date();
+  var today = now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2) + '-' + ('0' + now.getDate()).slice(-2);
+  if (d && d.time) {
+    // A forecast saved on an earlier day (the weather service was down) starts in the past: begin at today
+    while (t0 < d.time.length && d.time[t0] < today) t0++;
+    if (t0 >= d.time.length) d = null;
+  }
   var h = '<div class="wx-now">' + wxIcon(c.weather_code, c.is_day !== 0) + '<div class="wx-temp">' + Math.round(c.temperature_2m) + '°</div>' +
     '<div class="wx-desc">' + esc(wxLabel(c.weather_code)) + '<br>' +
-    (d ? 'H ' + Math.round(d.temperature_2m_max[0]) + '° · L ' + Math.round(d.temperature_2m_min[0]) + '°<br>' : '') +
-    'Feels ' + Math.round(c.apparent_temperature) + '°' + sunLine(d) + '</div></div>';
+    (d ? 'H ' + Math.round(d.temperature_2m_max[t0]) + '° · L ' + Math.round(d.temperature_2m_min[t0]) + '°<br>' : '') +
+    'Feels ' + Math.round(c.apparent_temperature) + '°' + sunLine(d, t0) + '</div></div>';
   if (d) {
     h += '<div id="wx-days">';
-    for (var i = 0; i < d.time.length && i < 8; i++) {
+    for (var i = t0; i < d.time.length && i < t0 + 8; i++) {
       var dt = new Date(d.time[i] + 'T12:00:00'), p = d.precipitation_probability_max ? d.precipitation_probability_max[i] : 0;
-      h += '<div class="wx-day"><b>' + (i === 0 ? 'Today' : dt.toLocaleDateString([], { weekday: 'short' })) + ' <em>' + dt.getDate() + '</em></b>' + wxIcon(d.weather_code[i], true) +
+      h += '<div class="wx-day"><b>' + (d.time[i] === today ? 'Today' : dt.toLocaleDateString([], { weekday: 'short' })) + ' <em>' + dt.getDate() + '</em></b>' + wxIcon(d.weather_code[i], true) +
            '<span>' + Math.round(d.temperature_2m_max[i]) + '° <small>' + Math.round(d.temperature_2m_min[i]) + '°</small></span>' +
            (p >= 30 ? '<div class="p">' + p + '%</div>' : '') + '</div>';
     }
