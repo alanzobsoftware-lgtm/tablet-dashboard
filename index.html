@@ -65,6 +65,7 @@
   #wx-days::-webkit-scrollbar { display: none; }
   .wx-day { flex: 0 0 calc((100% - 30px) / 4); scroll-snap-align: start; text-align: center; padding: 8px 4px 10px; border-radius: 20px; background: var(--glass); box-shadow: var(--edge), 0 6px 16px rgba(0,0,0,.22); }
   .wx-day b { display: block; font-size: 15px; font-weight: 500; color: var(--text2); }
+  .wx-day b em { font-style: normal; font-weight: 300; color: var(--text3); }   /* day of the month */
   .wx-day img { width: 44px; height: 44px; display: block; margin: 0 auto; }
   .wx-day span { display: block; font-size: 17px; }
   .wx-day small { color: var(--text3); font-size: 15px; }
@@ -751,28 +752,85 @@ function loadWeather() {
     '&current=temperature_2m,apparent_temperature,weather_code,is_day' +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset' +
     '&temperature_unit=' + f + '&timezone=auto&forecast_days=8';
-  fetchWithTimeout(url, 15000).then(function (r) { return r.json(); })
-    .then(function (j) { LS.set('dash.cache.wx', j); renderWeather(j); markOk('weather'); })
+  fetchWithTimeout(url, 15000).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .catch(function () { return nwsWeather(L); })   // Open-Meteo is down: use the National Weather Service
+    .then(function (j) { if (!j || !j.current) throw new Error('no weather'); LS.set('dash.cache.wx', j); renderWeather(j); markOk('weather'); })
     .catch(function () { var c = LS.get('dash.cache.wx', null); if (c) renderWeather(c); });
 }
-function sunLine(d) {   // today's sunrise and sunset, under "Feels"
-  if (!d || !d.sunrise || !d.sunset || !d.sunrise[0]) return '';
+// Backup source when Open-Meteo is down: the National Weather Service (US only, free, no key).
+// Its answer is reshaped to look like Open-Meteo's so the rest of the card works the same.
+function nwsCode(t) {
+  t = String(t || '').toLowerCase();
+  return /thunder/.test(t) ? 95 : /snow|flurr|sleet|ice/.test(t) ? 73 : /shower/.test(t) ? 80 : /rain|drizzle/.test(t) ? 61
+    : /fog|haze|smoke/.test(t) ? 45 : /mostly cloudy|overcast|cloudy/.test(t) && !/partly/.test(t) ? 3
+    : /partly|mostly sunny|mostly clear/.test(t) ? 2 : /sunny|clear/.test(t) ? 0 : 3;
+}
+function sunTimes(date, lat, lon) {   // sunrise and sunset for a date (standard solar formulas)
+  var rad = Math.PI / 180, e = rad * 23.4397, lw = rad * -lon, phi = rad * lat;
+  var d = date.valueOf() / 864e5 - 0.5 + 2440588 - 2451545, n = Math.round(d - 0.0009 - lw / (2 * Math.PI)), ds = 0.0009 + lw / (2 * Math.PI) + n;
+  var M = rad * (357.5291 + 0.98560028 * ds), C = rad * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M));
+  var Lm = M + C + rad * 102.9372 + Math.PI, dec = Math.asin(Math.sin(Lm) * Math.sin(e));
+  var noon = 2451545 + ds + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * Lm);
+  var w = Math.acos((Math.sin(-0.833 * rad) - Math.sin(phi) * Math.sin(dec)) / (Math.cos(phi) * Math.cos(dec)));
+  var set = 2451545 + 0.0009 + (w + lw) / (2 * Math.PI) + n + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * Lm);
+  var toDate = function (j) { return new Date((j + 0.5 - 2440588) * 864e5); };
+  return [toDate(noon - (set - noon)), toDate(set)];
+}
+function nwsWeather(L) {
+  function get(u) { return fetchWithTimeout(u, 15000).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); }
+  var cel = L.units === 'celsius';
+  function deg(v, unit) { return unit === 'F' && cel ? (v - 32) * 5 / 9 : unit === 'C' && !cel ? v * 9 / 5 + 32 : v; }
+  return get('https://api.weather.gov/points/' + (+L.lat).toFixed(4) + ',' + (+L.lon).toFixed(4)).then(function (pt) {
+    return Promise.all([get(pt.properties.forecast), get(pt.properties.forecastHourly)]);
+  }).then(function (res) {
+    var periods = res[0].properties.periods, hr = res[1].properties.periods[0];
+    var tF = hr.temperatureUnit === 'C' ? hr.temperature * 9 / 5 + 32 : hr.temperature, mph = parseFloat(hr.windSpeed) || 0;
+    var feelsF = tF <= 50 && mph >= 3 ? 35.74 + 0.6215 * tF - 35.75 * Math.pow(mph, 0.16) + 0.4275 * tF * Math.pow(mph, 0.16) : tF;   // wind chill
+    var out = { source: 'nws', current: { temperature_2m: deg(hr.temperature, hr.temperatureUnit), apparent_temperature: cel ? (feelsF - 32) * 5 / 9 : feelsF,
+                weather_code: nwsCode(hr.shortForecast), is_day: hr.isDaytime ? 1 : 0 },
+                daily: { time: [], weather_code: [], temperature_2m_max: [], temperature_2m_min: [], precipitation_probability_max: [], sunrise: [], sunset: [] } };
+    var D = out.daily, byDay = {};
+    periods.forEach(function (p) {   // NWS gives day and night halves; join them into days
+      var k = p.startTime.slice(0, 10), x = byDay[k] || (byDay[k] = { hi: null, lo: null, code: null, pop: 0 }), t = deg(p.temperature, p.temperatureUnit);
+      if (p.isDaytime) { x.hi = t; x.code = nwsCode(p.shortForecast); } else { x.lo = t; if (x.code == null) x.code = nwsCode(p.shortForecast); }
+      x.pop = Math.max(x.pop, (p.probabilityOfPrecipitation && p.probabilityOfPrecipitation.value) || 0);
+    });
+    Object.keys(byDay).sort().forEach(function (k) {
+      var x = byDay[k], s = sunTimes(new Date(k + 'T12:00:00'), +L.lat, +L.lon);
+      D.time.push(k); D.weather_code.push(x.code);
+      D.temperature_2m_max.push(x.hi != null ? x.hi : Math.max(x.lo, out.current.temperature_2m));
+      D.temperature_2m_min.push(x.lo != null ? x.lo : x.hi);
+      D.precipitation_probability_max.push(x.pop);
+      D.sunrise.push(s[0].toISOString()); D.sunset.push(s[1].toISOString());
+    });
+    return out;
+  });
+}
+function sunLine(d, k) {   // today's sunrise and sunset, under "Feels"
+  k = k || 0;
+  if (!d || !d.sunrise || !d.sunset || !d.sunrise[k]) return '';
   var ic = cfg.weatherIcons || 'https://cdn.jsdelivr.net/gh/basmilius/weather-icons@dev/production/fill/svg-static/';
-  return '<div class="sun"><img src="' + ic + 'sunrise.svg" alt="">' + fmtTime(new Date(d.sunrise[0])) +
-         '<img class="set" src="' + ic + 'sunset.svg" alt="">' + fmtTime(new Date(d.sunset[0])) + '</div>';
+  return '<div class="sun"><img src="' + ic + 'sunrise.svg" alt="">' + fmtTime(new Date(d.sunrise[k])) +
+         '<img class="set" src="' + ic + 'sunset.svg" alt="">' + fmtTime(new Date(d.sunset[k])) + '</div>';
 }
 function renderWeather(j) {
   if (!j || !j.current) return;
-  var c = j.current, d = j.daily;
+  var c = j.current, d = j.daily, t0 = 0, now = new Date();
+  var today = now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2) + '-' + ('0' + now.getDate()).slice(-2);
+  if (d && d.time) {
+    // A forecast saved on an earlier day (the weather service was down) starts in the past: begin at today
+    while (t0 < d.time.length && d.time[t0] < today) t0++;
+    if (t0 >= d.time.length) d = null;
+  }
   var h = '<div class="wx-now">' + wxIcon(c.weather_code, c.is_day !== 0) + '<div class="wx-temp">' + Math.round(c.temperature_2m) + '°</div>' +
     '<div class="wx-desc">' + esc(wxLabel(c.weather_code)) + '<br>' +
-    (d ? 'H ' + Math.round(d.temperature_2m_max[0]) + '° · L ' + Math.round(d.temperature_2m_min[0]) + '°<br>' : '') +
-    'Feels ' + Math.round(c.apparent_temperature) + '°' + sunLine(d) + '</div></div>';
+    (d ? 'H ' + Math.round(d.temperature_2m_max[t0]) + '° · L ' + Math.round(d.temperature_2m_min[t0]) + '°<br>' : '') +
+    'Feels ' + Math.round(c.apparent_temperature) + '°' + sunLine(d, t0) + '</div></div>';
   if (d) {
     h += '<div id="wx-days">';
-    for (var i = 0; i < d.time.length && i < 8; i++) {
+    for (var i = t0; i < d.time.length && i < t0 + 8; i++) {
       var dt = new Date(d.time[i] + 'T12:00:00'), p = d.precipitation_probability_max ? d.precipitation_probability_max[i] : 0;
-      h += '<div class="wx-day"><b>' + (i === 0 ? 'Today' : dt.toLocaleDateString([], { weekday: 'short' })) + '</b>' + wxIcon(d.weather_code[i], true) +
+      h += '<div class="wx-day"><b>' + (d.time[i] === today ? 'Today' : dt.toLocaleDateString([], { weekday: 'short' })) + ' <em>' + dt.getDate() + '</em></b>' + wxIcon(d.weather_code[i], true) +
            '<span>' + Math.round(d.temperature_2m_max[i]) + '° <small>' + Math.round(d.temperature_2m_min[i]) + '°</small></span>' +
            (p >= 30 ? '<div class="p">' + p + '%</div>' : '') + '</div>';
     }
